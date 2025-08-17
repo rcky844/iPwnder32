@@ -1,60 +1,58 @@
-name: Build ipwnder
+name: Build and Release iPwnder32
 
-on: [push]
+on:
+  push:
+    tags:
+      - "v1.0.0"   # ví dụ: v1.0.0, v2.1.3
+  workflow_dispatch:
 
 jobs:
-  build-libusb-linux:
+  build:
+    runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        arch:
-          - runner: ubuntu-22.04
-            name: x86_64
-          - runner: ubuntu-22.04-arm
-            name: aarch64
-
-    name: build-libusb-linux-${{ matrix.arch.name }}
-    runs-on: ${{ matrix.arch.runner }}
+        os: [ubuntu-22.04, macos-13]
 
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
 
-      - name: Install dependencies
+      - name: Install dependencies (Ubuntu)
+        if: runner.os == 'Linux'
         run: |
-          sudo apt update
-          sudo apt install -y aria2 libusb-1.0-0-dev clang lld
-          sudo apt remove -y libssl-dev libusb-1.0-0-dev
+          sudo apt-get update
+          sudo apt-get install -y build-essential libusb-1.0-0-dev libssl-dev
 
-          aria2c https://www.openssl.org/source/openssl-1.1.1w.tar.gz
-          tar -zxvf openssl-1.1.1w.tar.gz
-          cd openssl-1.1.1w
-          if [[ $(uname -m) == "a"* && $(getconf LONG_BIT) == 64 ]]; then
-            ./Configure no-ssl3-method linux-aarch64 "-Wa,--noexecstack -fPIC"
-          else
-            ./Configure no-ssl3-method enable-ec_nistp_64_gcc_128 linux-x86_64 "-Wa,--noexecstack -fPIC"
-          fi
-          make depend -j4
-          make -j4
-          sudo make install_sw install_ssldirs
-          sudo rm -rf /usr/local/lib/libcrypto.so* /usr/local/lib/libssl.so*
-          cd ..
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install libusb openssl@1.1
 
-          aria2c https://github.com/libusb/libusb/releases/download/v1.0.28/libusb-1.0.28.tar.bz2
-          tar -xf libusb-1.0.28.tar.bz2
-          cd libusb-1.0.28
-          ./configure --disable-shared --enable-static --disable-udev LDFLAGS="-static"
-          make -j$(nproc)
-          sudo make install
-          cd ..
+      - name: Build
+        run: |
+          make clean
+          make
 
-      - name: Build ipwnder
-        run: make -j$(nproc) LDFLAGS="-L/usr/local/lib -fuse-ld=lld" CC=clang LIBS="-ldl -lusb-1.0 -pthread -lcrypto"
+      - name: Rename binary
+        run: mv iPwnder32run iPwnder32-${{ matrix.os }}
 
-      - name: Zip ipwnder
-        run: zip -r ipwnder_linux-${{ matrix.arch.name }}.zip pwnedDFU
-
-      - name: Update latest release
-        uses: pyTooling/Actions/releaser/composite@main
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
         with:
-          tag: latest
-          token: ${{ secrets.GITHUB_TOKEN }}
-          files: ipwnder_linux-${{ matrix.arch.name }}.zip
+          name: iPwnder32-${{ matrix.os }}
+          path: iPwnder32-${{ matrix.os }}
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: ./release
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ./release/**/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
